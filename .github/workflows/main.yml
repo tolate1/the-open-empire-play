@@ -1,0 +1,38 @@
+name: Publish The Open Empire
+on:
+  push:
+    branches: [main]
+    paths: [empire-build.zip]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack the reviewed browser build
+        run: |
+          unzip -q empire-build.zip -d public
+          test -f public/index.html
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
