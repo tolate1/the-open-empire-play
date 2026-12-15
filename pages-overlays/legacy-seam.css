@@ -36,3 +36,72 @@
     mask-composite: intersect;
   }
 }
+
+/* The actual map shares the entire dialog with the fixed HUD. */
+#legacy-dialog[open][data-view="tree"] {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  --legacy-hud-top: calc(61px + env(safe-area-inset-top, 0px));
+}
+#legacy-dialog[data-view="tree"] > :is(.legacy-heading, .legacy-body) {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+#legacy-dialog[data-view="tree"] > .legacy-heading {
+  align-self: start;
+  z-index: 20;
+  pointer-events: none;
+}
+#legacy-dialog[data-view="tree"] > .legacy-heading button {
+  pointer-events: auto;
+}
+#legacy-dialog[data-view="tree"] .legacy-network-view > :is(.legacy-zoom-tools, .legacy-floor-switch, .legacy-board-toggle) {
+  translate: 0 var(--legacy-hud-top);
+}
+#legacy-dialog[data-view="tree"] .legacy-network-viewport {
+  --legacy-map-edge: linear-gradient(#000, #000);
+}
+#legacy-dialog[data-view="tree"] .legacy-network-viewport::after {
+  background: none;
+}
+#legacy-dialog[data-view="tree"] .legacy-skill-dock {
+  z-index: 12;
+  background: linear-gradient(155deg, #1d1c1cdb, #121212c9);
+}
+#legacy-dialog[data-view="tree"] .legacy-network-view {
+  grid-row: 1 / -1; grid-column: 1;
+}
+@media not all and (min-width:500px) {
+  #legacy-dialog[data-view="tree"] .legacy-skill-dock { grid-area: 2 / 1; }
+}
+@media (min-width:500px) and (max-width:899px) and (min-height:541px),
+       (min-width:500px) and (max-width:899px) and (orientation:portrait) {
+  #legacy-dialog[data-view="tree"] .legacy-skill-dock { grid-area: 2 / 1; }
+}
+@media (orientation:landscape) and (max-height:540px) {
+  #legacy-dialog[open][data-view="tree"] {
+    --legacy-hud-top: max(48px, calc(45px + env(safe-area-inset-top, 0px)));
+  }
+  #legacy-dialog[data-view="tree"] .legacy-network-view > .legacy-floor-hint {
+    translate: 0 var(--legacy-hud-top);
+  }
+  #legacy-dialog[data-view="tree"] .legacy-skill-dock {
+    max-height: calc(100% - var(--legacy-hud-top) - 16px);
+  }
+}
+/* Status belongs to the HUD, not to the map edge hidden by the dock. */
+#legacy-dialog[data-view="tree"] .legacy-network-view .legacy-floor-hint {
+  top: calc(var(--legacy-hud-top) + 9px);
+  bottom: auto;
+  left: max(8px, env(safe-area-inset-left, 0px));
+  translate: none;
+  pointer-events: none;
+}
+#legacy-dialog[data-view="tree"] .legacy-network-view:has(.legacy-floor-switch) .legacy-floor-hint {
+  top: calc(var(--legacy-hud-top) + 57px);
+}
+@media (min-width:900px), (min-width:500px) and (orientation:landscape) and (max-height:540px) {
+  #legacy-dialog[data-view="tree"] .legacy-skill-dock {
+    translate: 0 calc(var(--legacy-hud-top) / 2);
+  }
+}
