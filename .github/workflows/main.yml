@@ -44,6 +44,12 @@ jobs:
           node --check public/app.js
           node --check public/salon.js
           node --check public/salon-state.js
+      - name: Apply the tested classic casino and its four menus
+        run: |
+          node pages-overlays/casino-submenus-build.cjs
+          node --check public/salon.js
+          node --check public/salon-state.js
+          node --check public/empire-sw.js
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public
