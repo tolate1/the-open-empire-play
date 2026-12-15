@@ -1,0 +1,740 @@
+--- a/app.js
++++ b/app.js
+@@ -123,23 +123,498 @@
+ const noticeClose = required('notice-close');
+ let noticeDrag;
+ let earnFeedbackTimeout;
+-let tapStreakAt = 0, tapStreakAmount = 0, tapStreakCount = 0, tapStreakCelebrated = false;
+-function recordTapReward(amount) {
+-    const at = performance.now();
+-    if (!tapStreakCount || at - tapStreakAt > 800) {
+-        tapStreakCount = 0;
+-        tapStreakAmount = 0;
+-        tapStreakCelebrated = false;
++const TAP_COMBO_IDLE_MS = 1050;
++let tapStreakAt = 0, tapStreakAmount = 0, tapStreakCount = 0;
++let tapComboTimer;
++let tapComboFx;
++let tapComboExit;
++const motionOption = 'bezel';
++const bezelPass = motionOption === 'bezel' ? new Image() : null;
++if (bezelPass) bezelPass.src = new URL('./assets/combo-bezel-nickel.webp', import.meta.url).href;
++const centerTap = {
++    u: .5,
++    v: .5
++};
++function tapOrigin(e, button) {
++    const r = button.getBoundingClientRect();
++    if (!e.detail || !r.width || !r.height) return centerTap;
++    return {
++        u: clampMaterial((e.clientX - r.left) / r.width),
++        v: clampMaterial((e.clientY - r.top) / r.height)
++    };
++}
++let labRun;
++const clampMaterial = (x)=>Math.max(0, Math.min(1, x));
++function stopMotionLab() {
++    if (!labRun) return;
++    cancelAnimationFrame(labRun.frame);
++    labRun.press?.cancel();
++    labRun.canvas.remove();
++    labRun = undefined;
++}
++function previewComboMotion(stage, earn, n, kind, origin) {
++    if (gameMotion.matches) return;
++    const w = innerWidth, h = innerHeight;
++    const mark = earn.querySelector('.earn-field-mark') ?? earn;
++    const face = mark.getBoundingClientRect();
++    if (!labRun || !labRun.canvas.isConnected || labRun.w !== w || labRun.h !== h) {
++        stopMotionLab();
++        const canvas = document.createElement('canvas'), dpr = Math.min(devicePixelRatio || 1, 2);
++        canvas.width = Math.round(w * dpr);
++        canvas.height = Math.round(h * dpr);
++        canvas.className = 'combo-lab-canvas';
++        const ctx = canvas.getContext('2d');
++        if (!ctx) return;
++        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
++        stage.append(canvas);
++        labRun = {
++            canvas,
++            ctx,
++            w,
++            h,
++            button: earn.getBoundingClientRect(),
++            face,
++            light: false,
++            target: 0,
++            level: 0,
++            last: 0,
++            frame: 0,
++            hit: 0,
++            dir: 1,
++            origin
++        };
++    }
++    const lab = labRun;
++    lab.press?.cancel();
++    lab.face = mark.getBoundingClientRect();
++    lab.button = earn.getBoundingClientRect();
++    lab.light = document.documentElement.dataset.theme === 'light';
++    lab.target = .16 + .84 * (1 - 1 / Math.pow(1 + n / 15, .75));
++    lab.last = performance.now();
++    lab.hit = lab.target;
++    lab.dir = n % 2 === 0 ? -1 : 1;
++    lab.origin = origin;
++    const dx = kind === 'bezel' ? (origin.u - .5) * 5 : 0, dy = kind === 'bezel' ? (origin.v - .5) * 3 : 0;
++    lab.press = mark.animate([
++        {
++            transform: 'translate(' + dx + 'px,' + (1.5 + dy) + 'px) scale(.94)'
++        },
++        {
++            transform: 'translate(' + -dx * .32 + 'px,' + (-.5 - dy * .27) + 'px) scale(1.035)',
++            offset: .42
++        },
++        {
++            transform: 'none'
++        }
++    ], {
++        duration: 245,
++        easing: 'cubic-bezier(.18,.8,.24,1)'
++    });
++    stage.dataset.charge = lab.target.toFixed(5);
++    stage.dataset.motion = kind;
++    stage.dataset.tapX = origin.u.toFixed(3);
++    stage.dataset.tapY = origin.v.toFixed(3);
++    if (!lab.frame) lab.frame = requestAnimationFrame((t)=>drawMotionLab(lab, kind, t));
++}
++function drawMotionLab(s, kind, t) {
++    s.frame = 0;
++    if (!s.canvas.isConnected || gameMotion.matches) return;
++    const { ctx: c, w, h, face: b, button: r, light } = s;
++    c.clearRect(0, 0, w, h);
++    const elapsed = t - s.last, idle = clampMaterial((elapsed - 550) / 480);
++    const f = clampMaterial(elapsed / 455), impulse = Math.pow(1 - f, 1.58);
++    const x = b.x + b.width / 2, y = b.y + b.height / 2;
++    s.level += (s.target - s.level) * .2;
++    const q = s.level * (1 - idle * idle * (3 - 2 * idle));
++    const white = light ? '255,255,255' : '251,253,255', steel = light ? '76,88,108' : '163,180,205', shade = light ? '82,91,110' : '3,7,13';
++    const rgb = (v, a)=>'rgba(' + v + ',' + clampMaterial(a).toFixed(3) + ')';
++    c.lineCap = 'round';
++    if (kind === 'nickel') {
++        const rad = Math.min(b.width, b.height) / 2, travel = 1 - Math.pow(1 - f, 2.2);
++        const ox = x + s.dir * (travel * 1.35 - .62) * rad;
++        c.save();
++        c.beginPath();
++        c.arc(x, y, rad - 1, 0, Math.PI * 2);
++        c.clip();
++        const width = 10 + (q + s.hit * .35) * 45;
++        const g = c.createLinearGradient(ox - width, y - width * .50, ox + width, y + width * .50);
++        g.addColorStop(0, rgb(white, 0));
++        g.addColorStop(.28, rgb(white, 0));
++        g.addColorStop(.49, rgb(white, .16 * q + .51 * impulse));
++        g.addColorStop(.55, rgb(white, .20 * q + .45 * impulse));
++        g.addColorStop(.71, rgb(shade, .07 * q + .065 * impulse));
++        g.addColorStop(1, rgb(shade, 0));
++        const fade = .45 + q * .24;
++        c.globalAlpha = fade;
++        c.globalCompositeOperation = light ? 'source-over' : 'screen';
++        c.fillStyle = g;
++        c.fillRect(b.x, b.y, b.width, b.height);
++        c.restore();
++        const a = -(Math.PI / 2) + s.dir * (travel - .6) * .72;
++        const span = .29 + q * 1.32 + impulse * .53;
++        const rim = c.createLinearGradient(0, b.top, 0, b.bottom);
++        rim.addColorStop(0, rgb(white, .32 + q * .53 + impulse * .50));
++        rim.addColorStop(.68, rgb(steel, .41 * q));
++        rim.addColorStop(1, rgb(steel, 0));
++        c.strokeStyle = rim;
++        c.lineWidth = 1.6 + q * 2 + impulse;
++        c.beginPath();
++        c.arc(x, y, rad - 2.1, a - span, a + span);
++        c.stroke();
++        const foot = c.createLinearGradient(x - rad, y, x + rad, y);
++        foot.addColorStop(0, rgb(shade, 0));
++        foot.addColorStop(.22, rgb(shade, 0));
++        foot.addColorStop(.5, rgb(shade, .23 + q * .29 + .08 * impulse));
++        foot.addColorStop(.78, rgb(shade, 0));
++        foot.addColorStop(1, rgb(shade, 0));
++        c.strokeStyle = foot;
++        c.lineWidth = 1.2 + q * 1.35;
++        c.beginPath();
++        c.arc(x, y, rad - 1.6, .12, Math.PI - .12);
++        c.stroke();
++    } else {
++        const inset = 2.2;
++        const p = new Path2D();
++        p.roundRect(r.x + inset, r.y + inset, r.width - 2 * inset, r.height - 2 * inset, Math.min(20, r.height * .19));
++        c.save();
++        c.clip(p);
++        const reflectionReady = !!bezelPass?.naturalWidth;
++        const px = r.left + r.width * (.045 + .91 * s.origin.u), py = r.top + r.height * (.12 + .76 * s.origin.v);
++        const lift = 1 - Math.pow(1 - clampMaterial(elapsed / 270), 2);
++        const reach = 36 + lift * Math.min(106, r.width * .31) + q * 21;
++        c.save();
++        c.translate(px, py);
++        c.scale(1, .44 + q * .14);
++        const reflection = c.createRadialGradient(0, 0, 9, 0, 0, reach);
++        reflection.addColorStop(0, rgb(steel, (.17 + q * .07) * impulse * (light ? .54 : 1)));
++        reflection.addColorStop(.32, rgb(steel, (.10 + q * .045) * impulse * (light ? .54 : 1)));
++        reflection.addColorStop(.72, rgb(steel, (.04 + q * .055) * impulse * (light ? .54 : 1)));
++        reflection.addColorStop(1, rgb(steel, 0));
++        c.fillStyle = reflection;
++        c.fillRect(-reach, -reach, 2 * reach, 2 * reach);
++        c.restore();
++        for (const dir of [
++            -1,
++            1
++        ]){
++            const xx = dir < 0 ? r.left + inset : r.right - inset;
++            const dist = dir < 0 ? s.origin.u : 1 - s.origin.u;
++            const delay = 8 + 162 * dist ** 1.34;
++            if (elapsed < delay) continue;
++            const since = elapsed - delay, phase = clampMaterial(since / 455);
++            const contact = (.68 + .32 * (1 - dist)) * (.64 + .36 * clampMaterial(since / 43));
++            const localImpulse = (1 - phase) ** 1.56;
++            const front = 1 - Math.pow(1 - phase, 2.5), spread = Math.min(r.height * .62, 14 + q * r.height * .57 + front * 25);
++            const yy = py + (r.top + r.height * .5 - py) * (.10 + .35 * front);
++            const v = c.createLinearGradient(0, yy - spread, 0, yy + spread);
++            v.addColorStop(0, rgb(steel, 0));
++            v.addColorStop(.18, rgb(steel, .19 * q));
++            v.addColorStop(.49, rgb(light ? steel : white, .39 + q * .47 + localImpulse * .34));
++            v.addColorStop(.74, rgb(steel, .33 * q));
++            v.addColorStop(1, rgb(steel, 0));
++            const depth = 12 + q * 31, d = dir < 0 ? 1 : -1;
++            for(let j = 0; j < depth; j++){
++                const k = (1 - j / depth) ** 3 * (1 - idle), dx = xx + d * j;
++                c.globalAlpha = k * contact * (light ? .44 : .64);
++                c.fillStyle = v;
++                c.fillRect(dir < 0 ? dx : dx - 1, yy - spread, 1.06, spread * 2);
++            }
++            c.globalAlpha = (1 - idle) * contact * (light ? .67 : reflectionReady ? .55 : .93);
++            c.strokeStyle = v;
++            c.lineWidth = 1.5 + q * 1.6;
++            c.beginPath();
++            c.moveTo(xx + d * .65, Math.max(r.top + 10, yy - spread));
++            c.lineTo(xx + d * .65, Math.min(r.bottom - 10, yy + spread));
++            c.stroke();
++            c.globalAlpha = 1;
++            if (reflectionReady && bezelPass) {
++                const index = Math.min(15, Math.floor(phase * 16));
++                const textureHeight = Math.min(r.height * 1.10, 62 + q * 158 + front * 25), textureWidth = 8 + q * 17;
++                c.save();
++                c.translate(xx, yy);
++                c.scale(d, s.origin.v < .5 ? -1 : 1);
++                c.globalAlpha = (1 - idle) * contact * (light ? .53 : .82) * (.37 + .38 * q + .25 * localImpulse);
++                c.drawImage(bezelPass, index % 4 * 64, Math.floor(index / 4) * 236, 64, 236, -1, -textureHeight / 2, textureWidth, textureHeight);
++                c.restore();
++            }
++        }
++        c.restore();
+     }
++    if (idle < 1) s.frame = requestAnimationFrame((next)=>drawMotionLab(s, kind, next));
++    else c.clearRect(0, 0, w, h);
++}
++function hideTapCombo() {
++    stopMotionLab();
++    tapComboExit?.cancel();
++    tapComboExit = undefined;
++    tapComboFx?.remove();
++    tapComboFx = undefined;
++}
++function clearTapCombo(immediate = false) {
++    window.clearTimeout(tapComboTimer);
++    tapComboTimer = undefined;
++    tapStreakAt = 0;
++    tapStreakCount = 0;
++    tapStreakAmount = 0;
++    const fx = tapComboFx;
++    if (!fx || immediate || gameMotion.matches) {
++        hideTapCombo();
++        return;
++    }
++    tapComboExit?.cancel();
++    tapComboExit = fx.animate([
++        {
++            opacity: 1
++        },
++        {
++            opacity: 0
++        }
++    ], {
++        duration: 240,
++        fill: 'forwards',
++        easing: 'ease-in'
++    });
++    tapComboExit.onfinish = ()=>{
++        if (tapComboFx === fx) hideTapCombo();
++    };
++}
++const tapComboProfiles = [
++    {
++        at: 1000,
++        tier: 'nova'
++    },
++    {
++        at: 500,
++        tier: 'ruby'
++    },
++    {
++        at: 250,
++        tier: 'imperial'
++    },
++    {
++        at: 100,
++        tier: 'polaris'
++    },
++    {
++        at: 50,
++        tier: 'jade'
++    },
++    {
++        at: 25,
++        tier: 'cyan'
++    },
++    {
++        at: 12,
++        tier: 'plasma'
++    },
++    {
++        at: 5,
++        tier: 'amber'
++    }
++];
++const formatComboCount = new Intl.NumberFormat('ru-RU');
++function followComboBadge(anchor, title, earn, r, origin, baseY, milestone) {
++    const narrow = innerHeight < 480, bound = (n, lo, hi)=>Math.max(lo, Math.min(Math.max(lo, hi), n));
++    const footprint = milestone ? 1.27 : 1.13;
++    const halfW = Math.min(innerWidth / 2 - 14, title.offsetWidth * footprint / 2 + 12);
++    const halfH = title.offsetHeight * footprint / 2 + 7;
++    const face = earn.querySelector('.earn-field-mark')?.getBoundingClientRect();
++    const caption = earn.querySelector('.earn-field-caption')?.getBoundingClientRect();
++    const nav = document.querySelector('#dock, .bottom-nav, .tabbar, .app-nav');
++    const navTop = nav?.getBoundingClientRect().top ?? 0;
++    const bottom = Math.min(innerHeight - (narrow ? 44 : 65), navTop > 0 ? navTop - 8 : innerHeight);
++    const loX = halfW + 9, hiX = innerWidth - halfW - 9, loY = halfH + 14, hiY = bottom - halfH - 3;
++    const tx = r.left + origin.u * r.width, ty = r.top + origin.v * r.height;
++    let x = bound(tx, loX, hiX), y = bound(ty - (narrow ? 26 : 44), loY, hiY);
++    if (face && caption) {
++        const l = Math.min(face.left, caption.left) - 5, right = Math.max(face.right, caption.right) + 5;
++        const top = face.top - 4, base = caption.bottom + 6;
++        if (x + halfW > l && x - halfW < right && y + halfH > top && y - halfH < base) {
++            const choices = [
++                {
++                    x,
++                    y: top - halfH
++                },
++                {
++                    x,
++                    y: base + halfH
++                },
++                {
++                    x: l - halfW,
++                    y
++                },
++                {
++                    x: right + halfW,
++                    y
++                }
++            ].filter((p)=>p.x >= loX && p.x <= hiX && p.y >= loY && p.y <= hiY);
++            const cost = (p)=>Math.abs(p.x - tx) * 1.12 + Math.abs(p.y - (origin.v > .65 ? ty : ty - 32));
++            choices.sort((a, b)=>cost(a) - cost(b));
++            const near = choices[0];
++            if (near) {
++                x = near.x;
++                y = near.y;
++            } else y = bound(baseY, loY, hiY);
++        }
++    }
++    if (origin === centerTap) {
++        x = bound(r.left + r.width * .5, loX, hiX);
++        y = bound(baseY, loY, hiY);
++    }
++    x = Math.round(x);
++    y = Math.round(y);
++    const next = 'translate3d(' + x + 'px,' + y + 'px,0)';
++    const first = !anchor.dataset.followX;
++    const prev = first ? 'none' : getComputedStyle(anchor).transform;
++    anchor.dataset.followX = String(x);
++    anchor.dataset.followY = String(y);
++    anchor.getAnimations().forEach((a)=>a.cancel());
++    anchor.style.transform = next;
++    if (!first && !gameMotion.matches && prev !== 'none') {
++        const old = new DOMMatrixReadOnly(prev);
++        const distance = Math.hypot(x - old.m41, y - old.m42);
++        if (distance > 1) anchor.animate([
++            {
++                transform: prev
++            },
++            {
++                transform: next
++            }
++        ], {
++            duration: Math.min(230, 125 + .39 * distance),
++            easing: 'cubic-bezier(.21,.82,.22,1)'
++        });
++    }
++}
++function playTapCombo(count, milestone, origin = centerTap) {
++    if (count < 2 && (!motionOption || gameMotion.matches)) return;
++    const earn = screen.querySelector('[data-do=earn]');
++    if (!earn) return;
++    tapComboExit?.cancel();
++    tapComboExit = undefined;
++    if (!tapComboFx) {
++        tapComboFx = document.createElement('div');
++        tapComboFx.className = 'tap-overdrive';
++        tapComboFx.setAttribute('aria-hidden', 'true');
++        tapComboFx.innerHTML = '<div class="tap-overdrive-stage"></div><div class="tap-combo-anchor"><div class="tap-overdrive-title"><span class="tap-combo-number"><b></b><i class="tap-combo-underline"></i></span><small>ПОДРЯД</small><i class="tap-combo-full-stroke"></i></div></div>';
++        document.body.append(tapComboFx);
++    }
++    const fx = tapComboFx;
++    fx.dataset.finish = motionOption === 'bezel' ? 'true' : 'false';
++    fx.dataset.solo = count === 1 ? 'true' : 'false';
++    const rect = earn.getBoundingClientRect();
++    const narrow = innerHeight < 480;
++    const x = narrow ? Math.min(innerWidth - (count >= 100_000 ? 181 : count >= 1000 ? 145 : 120), rect.left + rect.width / 2 + 118) : rect.left + rect.width / 2;
++    const y0 = narrow ? rect.top + rect.height / 2 : rect.top + rect.height / 2 - (innerHeight < 650 ? 56 : 67);
++    const face = earn.querySelector('.earn-field-mark');
++    const y = motionOption === 'bezel' && !narrow && face ? Math.min(y0, face.getBoundingClientRect().top - (innerHeight < 650 ? 40 : 46)) : y0;
++    fx.style.setProperty('--combo-x', Math.round(x) + 'px');
++    fx.style.setProperty('--combo-y', Math.round(Math.max(100, Math.min(innerHeight - 105, y))) + 'px');
++    const profile = tapComboProfiles.find((p)=>count >= p.at);
++    fx.dataset.tier = profile?.tier ?? 'steel';
++    fx.dataset.digits = count >= 100_000 ? 'wide' : count >= 1000 ? 'grouped' : 'short';
++    const title = fx.querySelector('.tap-overdrive-title');
++    const digits = title.querySelector('b');
++    digits.textContent = formatComboCount.format(count);
++    if (motionOption === 'bezel') followComboBadge(title.parentElement, title, earn, rect, origin, y, milestone);
++    const stage = fx.querySelector('.tap-overdrive-stage');
++    const stroke = title.querySelector('.tap-combo-full-stroke');
++    if (gameMotion.matches) stroke.getAnimations().forEach((a)=>a.cancel());
++    if (motionOption === 'bezel' && milestone && !gameMotion.matches) {
++        stroke.getAnimations().forEach((a)=>a.cancel());
++        const start = Math.round((.03 + .94 * origin.u) * 100);
++        stroke.dataset.start = String(start);
++        stroke.animate([
++            {
++                opacity: 0,
++                clipPath: 'inset(0 ' + (100 - start) + '% 0 ' + start + '%)'
++            },
++            {
++                opacity: .96,
++                clipPath: 'inset(0 0 0 0)',
++                offset: .23,
++                easing: 'ease-out'
++            },
++            {
++                opacity: .90,
++                clipPath: 'inset(0 0 0 0)',
++                offset: .59
++            },
++            {
++                opacity: 0,
++                clipPath: 'inset(0 0 0 0)'
++            }
++        ], {
++            duration: 570,
++            easing: 'linear'
++        });
++    }
++    title.getAnimations().forEach((a)=>a.cancel());
++    if (gameMotion.matches) {
++        stopMotionLab();
++        stage.replaceChildren();
++        fx.classList.add('still');
++        return;
++    }
++    fx.classList.remove('still');
++    const direction = motionOption === 'bezel' ? origin.u - .5 : 0;
++    const lean = (count % 2 === 0 ? -10 : 6) * (1 - Math.abs(direction) * 1.32) + direction * 24;
++    title.animate([
++        {
++            transform: 'translate(-50%,-34%) rotate(' + (lean - 8) + 'deg) skewX(-11deg) scale(.80)',
++            opacity: .38
++        },
++        {
++            transform: 'translate(-50%,-55%) rotate(' + (lean + 3) + 'deg) skewX(-11deg) scale(' + (milestone ? 1.30 : 1.13) + ')',
++            opacity: 1,
++            offset: .29,
++            easing: 'cubic-bezier(.16,1,.3,1)'
++        },
++        {
++            transform: 'translate(-50%,-50%) rotate(' + lean * .64 + 'deg) skewX(-11deg) scale(1)',
++            opacity: 1
++        }
++    ], {
++        duration: milestone ? 490 : 285,
++        fill: 'forwards',
++        easing: 'ease-out'
++    });
++    if (motionOption) {
++        previewComboMotion(stage, earn, count, motionOption, origin);
++        return;
++    }
++    if (count !== 25 && count !== 100 && count !== 250 && count !== 500 && count % 1000 !== 0) return;
++    const scene = document.createElement('div');
++    scene.className = 'tap-overdrive-scene';
++    scene.dataset.effect = 'edge';
++    scene.dataset.reach = count >= 250 ? 'deep' : 'near';
++    for (const side of [
++        'left',
++        'right'
++    ]){
++        const lane = document.createElement('div');
++        lane.className = 'combo-edge-lane ' + side;
++        scene.append(lane);
++    }
++    stage.replaceChildren(scene);
++    window.setTimeout(()=>scene.remove(), 1070);
++}
++function recordTapReward(amount, origin) {
++    const at = performance.now();
++    if (at - tapStreakAt >= TAP_COMBO_IDLE_MS) clearTapCombo(true);
+     tapStreakAt = at;
+     tapStreakCount++;
+     tapStreakAmount += amount;
+-    if (tapStreakCelebrated || tapStreakCount < 12 || tapStreakAmount < 2500)
+-        return;
+-    tapStreakCelebrated = true;
+-    void playCashReward(tapStreakAmount, 'tap-streak');
++    window.clearTimeout(tapComboTimer);
++    tapComboTimer = window.setTimeout(clearTapCombo, TAP_COMBO_IDLE_MS);
++    const visualMilestone = tapComboProfiles.some((p)=>p.at === tapStreakCount) || tapStreakCount % 1000 === 0;
++    playTapCombo(tapStreakCount, visualMilestone, origin);
++    if (tapStreakCount === 5 || tapStreakCount === 12 || tapStreakCount % 25 === 0) void playCashReward(tapStreakAmount, 'tap-streak');
+ }
+ const reduced = gameMotion;
++gameMotion.addEventListener('change', ()=>{
++    if (tapStreakCount > 1) playTapCombo(tapStreakCount, false);
++});
+ const wordmark = document.querySelector('.wordmark');
+ const crestSweep = wordmark?.querySelector('.crest-light-sweep');
+ let crestMotion;
+@@ -2905,6 +3380,7 @@
+ const screens = { home, business: businessScreen, businessOpen, businessPurchase, businessMergers, businessPlans, investment: investmentScreen, investmentMarket, investmentOwned, investmentDetail, collection: collectionScreen, walletDetail, objects: objectsScreen, objectDetail, profile: profileScreen };
+ let renderedMarketTick = marketTick(), cardProgressMark = '';
+ function render() {
++    if (current !== "home" && (tapStreakCount || tapComboFx)) clearTapCombo(true);
+     businessDockObserver?.disconnect();
+     businessDockObserver = undefined;
+     screen.style.removeProperty('--enterprise-dock-space');
+@@ -4068,7 +4544,7 @@
+             return;
+         }
+         dirty = true;
+-        recordTapReward(amount);
++        recordTapReward(amount, tapOrigin(e, b));
+         sample(s);
+         const tierChanged = lastTier !== statusIndex(s), surgeEnded = surged && prestigeSurgeState(s) !== 'active';
+         if (tierChanged || surgeEnded) {
+@@ -4548,6 +5024,7 @@
+         finishOfflineWalletCount();
+     stopConfetti();
+     stopCashReward();
++    clearTapCombo(true);
+     tapStreakCount = 0;
+     // Capture the final foreground fraction before the offline interval begins.
+     if (savePersistence.writable) {
+--- a/style.css
++++ b/style.css
+@@ -3795,3 +3795,168 @@
+ .empire-save-actions{display:flex;flex-wrap:wrap;gap:4px}
+ .empire-save-actions>button{padding:0 8px;min-height:44px;font-size:11px;font-weight:650;border-radius:10px}
+ .empire-save-transfer{margin:8px 0 0}
++
++/* The combo is a tap count, not a money multiplier. It never intercepts touches. */
++.earnings-layout .work-zone{position:relative}
++
++
++/* Light follows the existing pocket and edge; the texture and cut stay intact. */
++[data-wallet-skin]{--holder-key:#fff9ed60;--holder-fill:#ffffff24;--holder-depth:#17110e65;--holder-bevel:#fff6e16b}
++[data-wallet-skin=graphite],[data-wallet-skin=mist]{--holder-key:#e7eefb65;--holder-fill:#afcbef24;--holder-depth:#0c132055;--holder-bevel:#e0e9fa8c}
++[data-wallet-skin=forest]{--holder-key:#edffd246;--holder-fill:#e4e6a51a;--holder-depth:#10160978;--holder-bevel:#d5dfaf56}
++[data-wallet-skin=saddle]{--holder-key:#ffcf935b;--holder-fill:#f7d8aa28;--holder-depth:#29140880;--holder-bevel:#ffc68b6f}
++[data-wallet-skin=chalk]{--holder-key:#fffdf0a0;--holder-fill:#fffef23d;--holder-depth:#5d4b333f;--holder-bevel:#fffff0aa}
++[data-wallet-skin=copper]{--holder-key:#ffe2cc90;--holder-fill:#ffd0a43b;--holder-depth:#31191280;--holder-bevel:#ffe1bfa5}
++[data-wallet-skin=atelier]{--holder-key:#fff4e04b;--holder-fill:#fff2d526;--holder-depth:#130c0b80;--holder-bevel:#ffedd35e}
++[data-wallet-skin=zenith]{--holder-bevel:#e0a0a369;--holder-depth:#17090c8c}
++.earnings-layout .wallet-object[data-wallet-skin]:not([data-wallet-skin=zenith])::before,
++[data-theme] .earnings-layout .wallet-object[data-wallet-skin]:not([data-wallet-skin=zenith])::before{
++  box-shadow:inset 1px 2px 2px var(--holder-bevel),inset -3px -4px 5px var(--holder-depth),0 5px 9px -5px #0f0b096e;
++}
++.earnings-layout .wallet-object[data-wallet-skin]:not(:is([data-wallet-skin=atelier],[data-wallet-skin=zenith])) .wallet-pocket,
++[data-theme] .earnings-layout .wallet-object[data-wallet-skin]:not(:is([data-wallet-skin=atelier],[data-wallet-skin=zenith])) .wallet-pocket,
++.wallet-gallery-holder[data-wallet-skin]:not(:is([data-wallet-skin=atelier],[data-wallet-skin=zenith])){
++  background:
++    radial-gradient(ellipse at 18% -12%,var(--holder-key),transparent 68%),
++    linear-gradient(165deg,var(--holder-fill),transparent 52%,var(--holder-depth)),
++    var(--skin-image,var(--wallet-leather)) 0 0/var(--wallet-grain,172px) var(--wallet-grain,172px) repeat;
++}
++.earnings-layout .wallet-object[data-wallet-skin] .wallet-pocket,
++[data-theme] .earnings-layout .wallet-object[data-wallet-skin] .wallet-pocket{
++  box-shadow:0 -4px 3px -1px var(--wallet-slit),
++    inset 0 2px 1px var(--holder-bevel),inset 1px 0 2px var(--holder-bevel),
++    inset -2px -3px 4px var(--holder-depth),0 6px 11px -7px #100a07a3;
++}
++.wallet-pair>.wallet-gallery-holder[data-wallet-skin]:not([data-wallet-skin=zenith]){
++  box-shadow:inset 1px 2px 1px var(--holder-bevel),inset -2px -4px 6px var(--holder-depth),0 7px 12px -4px #0b080884;
++}
++
++/* Tap Overdrive lives over the game; it never takes focus or intercepts a tap. */
++.tap-overdrive{
++  position:fixed;inset:0;z-index:76;isolation:isolate;pointer-events:none;overflow:hidden;
++  --combo-core:#e7f7ff;--combo-lit:#85b5d3;--combo-edge:#253c55;--combo-neon:#51b8ff
++}
++.tap-overdrive[data-tier=amber]{--combo-core:#fff3bd;--combo-lit:#eeaa4a;--combo-edge:#522511;--combo-neon:#ff921b}
++.tap-overdrive[data-tier=plasma]{--combo-core:#fae3ff;--combo-lit:#cb85f8;--combo-edge:#451865;--combo-neon:#aa44ff}
++.tap-overdrive[data-tier=cyan]{--combo-core:#e8fffe;--combo-lit:#55eddc;--combo-edge:#104657;--combo-neon:#16e4ff}
++.tap-overdrive[data-tier=jade]{--combo-core:#e7ffdb;--combo-lit:#63e69b;--combo-edge:#154736;--combo-neon:#26e990}
++.tap-overdrive[data-tier=polaris]{--combo-core:#fff3ff;--combo-lit:#a8b1ff;--combo-edge:#282455;--combo-neon:#7563ff}
++.tap-overdrive[data-tier=imperial]{--combo-core:#fff2ba;--combo-lit:#ffc24b;--combo-edge:#70491d;--combo-neon:#ffd247}
++.tap-overdrive[data-tier=ruby]{--combo-core:#ffe9f1;--combo-lit:#ff72ae;--combo-edge:#6c1a42;--combo-neon:#ff457d}
++.tap-overdrive[data-tier=nova]{--combo-core:#fff6e3;--combo-lit:#aef7ff;--combo-edge:#20506b;--combo-neon:#56dfff}
++.tap-overdrive[data-digits=grouped] .tap-overdrive-title b{font-size:clamp(34px,14vw,85px)}
++.tap-overdrive[data-digits=wide] .tap-overdrive-title b{font-size:clamp(20px,8.5vw,63px)}
++.tap-overdrive[data-digits=wide] .tap-overdrive-title{gap:7px}
++.tap-overdrive-title{
++  position:absolute;z-index:1;left:var(--combo-x);top:var(--combo-y);transform:translate(-50%,-50%) skewX(-11deg);
++  display:flex;align-items:center;gap:12px;line-height:1;white-space:nowrap;will-change:transform,opacity
++}
++.tap-overdrive-title b{
++  font-family:system-ui,sans-serif;font-weight:950;font-size:clamp(54px,19vw,108px);letter-spacing:-.095em;
++  font-variant-numeric:tabular-nums;padding-inline-end:.12em;line-height:.95;
++  color:var(--combo-core);background:linear-gradient(164deg,white 6%,var(--combo-core) 25%,var(--combo-lit) 54%,var(--combo-core) 58%,var(--combo-lit) 88%);
++  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
++  -webkit-text-stroke:clamp(1px,.37vw,1.7px) var(--combo-edge);
++  filter:drop-shadow(0 3px 0 var(--combo-edge)) drop-shadow(0 4px 10px color-mix(in srgb,var(--combo-neon) 53%,transparent));
++}
++.tap-overdrive-title small{
++  display:block;margin-block-start:.45em;font-size:clamp(14px,4.2vw,24px);font-weight:900;letter-spacing:.13em;
++  color:var(--combo-edge);text-shadow:0 1px 0 var(--combo-core),0 0 8px var(--combo-core);
++}
++[data-theme=dark] .tap-overdrive-title small{color:var(--combo-core);text-shadow:0 2px 3px var(--combo-edge)}
++/* Fixed stroke below the number, with a separate reflection at viewport rims. */
++.tap-overdrive-title{gap:13px}
++.tap-overdrive-title b{
++  letter-spacing:-.088em;
++  background-image:linear-gradient(174deg,#fff 2%,var(--combo-core) 25%,var(--combo-lit) 63%,var(--combo-core) 98%);
++  -webkit-text-stroke:clamp(.65px,.23vw,1.15px) var(--combo-edge);
++  filter:drop-shadow(0 2px 0 var(--combo-edge)) drop-shadow(0 4px 11px color-mix(in srgb,var(--combo-neon) 24%,transparent));
++}
++.tap-overdrive-title small{font-size:clamp(12px,3.8vw,22px);font-weight:770;letter-spacing:.18em}
++.tap-combo-number{position:relative;display:block}
++.tap-combo-number b{display:block}
++.tap-combo-underline{
++  position:absolute;display:block;left:2%;right:5%;top:calc(100% + 3px);height:2px;
++  pointer-events:none;border-radius:99px;
++  background:linear-gradient(90deg,transparent 0%,var(--combo-lit) 21%,var(--combo-core) 75%,transparent 100%);
++  box-shadow:0 0 6px color-mix(in srgb,var(--combo-neon) 36%,transparent);
++}
++[data-theme=light] .tap-combo-underline{
++  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--combo-edge) 58%,var(--combo-lit)) 21%,var(--combo-lit) 72%,transparent);
++}
++.tap-overdrive-stage,.tap-overdrive-scene{position:absolute;inset:0;pointer-events:none}
++/* A light leak on the very edge, not a shaped overlay on the card. */
++.tap-overdrive-scene{
++  --plasma-core:#fff3ce;
++  --plasma-color:#e9a658;
++  --plasma-dim:#976038;
++  --plasma-halo:#e19b5355;
++  --plasma-hot:#ffb55289;
++}
++.combo-edge-lane{
++  position:absolute;inset-block:10% 12%;width:14px;overflow:hidden;
++  pointer-events:none;opacity:0;
++  animation:combo-plasma-power 950ms cubic-bezier(.16,.68,.26,1) var(--edge-delay,0ms) both;
++}
++.combo-edge-lane.left{left:0}
++.combo-edge-lane.right{right:0;transform:scaleX(-1);--edge-delay:73ms}
++.tap-overdrive-scene[data-reach=deep] .combo-edge-lane{inset-block:6% 8%}
++.combo-edge-lane::before,.combo-edge-lane::after{
++  content:"";position:absolute;display:block;left:0;pointer-events:none;
++}
++.combo-edge-lane::before{
++  inset-block:0;width:1.5px;
++  background:linear-gradient(180deg,transparent 0%,var(--plasma-dim) 16%,var(--plasma-color) 33%,var(--plasma-core) 51%,var(--plasma-color) 69%,var(--plasma-dim) 83%,transparent 100%);
++  box-shadow:1px 0 3px var(--plasma-hot),3px 0 9px var(--plasma-halo);
++  transform-origin:center 67%;
++  animation:combo-plasma-line 950ms cubic-bezier(.14,.66,.29,1) var(--edge-delay,0ms) both;
++}
++.combo-edge-lane::after{
++  top:0;width:8px;height:60%;
++  background:radial-gradient(ellipse at 2% 55%,var(--plasma-core),var(--plasma-color) 16%,var(--plasma-halo) 42%,transparent 74%);
++  mix-blend-mode:screen;
++  animation:combo-plasma-flow 840ms cubic-bezier(.28,.67,.42,1) calc(var(--edge-delay,0ms) + 32ms) both;
++}
++[data-theme=light] .tap-overdrive-scene{
++  --plasma-core:#98633a;--plasma-color:#cd9058;--plasma-dim:#be8f68;
++  --plasma-halo:#efae676a;--plasma-hot:#d59b5c82;
++}
++[data-theme=light] .combo-edge-lane::after{mix-blend-mode:normal;opacity:.82}
++@keyframes combo-plasma-power{
++  0%{opacity:0} 17%{opacity:1} 42%{opacity:.88} 66%{opacity:.56} 100%{opacity:0}
++}
++@keyframes combo-plasma-line{
++  0%{transform:scaleY(.21)} 35%{transform:scaleY(.92)} 67%,100%{transform:scaleY(1)}
++}
++@keyframes combo-plasma-flow{
++  0%{opacity:0;transform:translateY(100%) scaleY(.40)}
++  25%{opacity:.91}
++  65%{opacity:.74;transform:translateY(10%) scaleY(1)}
++  100%{opacity:0;transform:translateY(-56%) scaleY(.40)}
++}
++@media(max-height:479px){
++  .tap-overdrive-title b, .tap-overdrive[data-digits=grouped] .tap-overdrive-title b{font-size:clamp(42px,12vh,72px)}
++  .tap-overdrive-title small{font-size:clamp(12px,3.8vh,19px)}
++}
++.tap-overdrive.still .tap-overdrive-stage{display:none}
++@media(prefers-reduced-motion:reduce){.tap-overdrive-stage{display:none}}
++
++/* Only the local motion lab opts in. Keep the approved digit motion on top. */
++.combo-lab-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
++.tap-overdrive[data-solo=true] .tap-overdrive-title{visibility:hidden}
++.tap-combo-full-stroke{display:none}
++.tap-overdrive[data-finish=true] .tap-combo-underline{display:none}
++.tap-overdrive[data-finish=true] .tap-combo-full-stroke{
++  display:block;position:absolute;left:0;right:0;top:calc(100% + 5px);height:2px;opacity:0;
++  pointer-events:none;border-radius:20px;
++  background:linear-gradient(90deg,color-mix(in srgb,var(--combo-lit) 63%,transparent) 0%,var(--combo-lit) 12%,var(--combo-core) 65%,color-mix(in srgb,var(--combo-lit) 65%,transparent) 100%);
++}
++[data-theme=light] .tap-overdrive[data-finish=true] .tap-combo-full-stroke{
++  background:linear-gradient(90deg,color-mix(in srgb,var(--combo-edge) 66%,var(--combo-lit)),var(--combo-lit));
++}
++.tap-combo-anchor{display:contents}
++.tap-overdrive[data-finish=true] .tap-combo-anchor{
++  display:block;position:absolute;inset:0 auto auto 0;width:0;height:0;
++  z-index:1;pointer-events:none;will-change:transform;
++}
++.tap-overdrive[data-finish=true] .tap-combo-anchor .tap-overdrive-title{left:0;top:0}
+--- a/index.html
++++ b/index.html
+@@ -6,7 +6,7 @@
+ <meta name="color-scheme" content="dark light">
+ <meta name="theme-color" content="#111113">
+ <title>The Open Empire</title>
+-<link rel="stylesheet" href="./style.css?v=efb3f5c7eb47">
++<link rel="stylesheet" href="./style.css?v=dc537211ca42">
+ <link rel="stylesheet" href="./legacy-neutral.css?v=440ac379c37b">
+ <link rel="stylesheet" href="./legacy-skill-dock.css?v=143be5579840">
+ <link rel="stylesheet" href="./legacy-floor.css?v=4d19db57ef4f">
+@@ -54,7 +54,7 @@
+   }
+ })();
+ </script>
+-<script type="module" src="./app.js?v=b9318966aef8"></script>
++<script type="module" src="./app.js?v=fe637075b3c3"></script>
+ <link rel="manifest" href="./manifest.webmanifest">
+ <link rel="apple-touch-icon" href="./empire-icon-192.png">
+ <script defer src="./empire-install.js?v=a5d4a6f5e225"></script>
+--- a/empire-sw.js
++++ b/empire-sw.js
+@@ -1,7 +1,7 @@
+ /* SHELL_FILES and RELEASE are filled by tools/build.mjs. Only static
+    resources under this app's own URL prefix are ever cached. */
+-const release='ec9974e52079eddc';
+-const files=["index.html","empire-install.js?v=a5d4a6f5e225","manifest.webmanifest","empire-icon-192.png","empire-icon-512.png","empire-icon-maskable.png","style.css?v=efb3f5c7eb47","legacy-neutral.css?v=440ac379c37b","legacy-skill-dock.css?v=143be5579840","legacy-floor.css?v=4d19db57ef4f","legacy-network.css?v=b634ee936152","legacy-rebirth-scene.css?v=080e98744949","profile-legacy-entry.css?v=a2994f109934","offline-receipt-polish.css?v=05d0315dd315","business-fit.css?v=4d6084ca4579","scrollbar-polish.css?v=565fc31ebdd0","telegram-layout.css?v=b7e4d887ce85","aether-projection.js?v=b9318966aef8","app.js?v=b9318966aef8","art.js?v=b9318966aef8","business-mergers.js?v=b9318966aef8","cash-rewards.js?v=b9318966aef8","casimir-projection.js?v=b9318966aef8","collectible-catalog.js?v=b9318966aef8","collection-inspection.js?v=b9318966aef8","confetti.js?v=b9318966aef8","earn-limiter.js?v=b9318966aef8","economy.js?v=b9318966aef8","estate-relief.js?v=b9318966aef8","fulcrum-projection.js?v=b9318966aef8","helix-projection.js?v=b9318966aef8","legacy-camera.js?v=b9318966aef8","legacy-floor-glyphs.js?v=b9318966aef8","legacy-network-camera.js?v=b9318966aef8","legacy-network.js?v=b9318966aef8","legacy-radial.js?v=b9318966aef8","market-cycles.js?v=b9318966aef8","market-history.js?v=b9318966aef8","market-reference.js?v=b9318966aef8","meridian-clock.js?v=b9318966aef8","meridian-projection.js?v=b9318966aef8","metals-catalog.js?v=b9318966aef8","mistral-projection.js?v=b9318966aef8","modal-history.js?v=b9318966aef8","nadir-projection.js?v=b9318966aef8","offline-time-art.js?v=b9318966aef8","orbit-renderer.js?v=b9318966aef8","prism-projection.js?v=b9318966aef8","profile-allocation.js?v=b9318966aef8","profile-legacy-entry.js?v=b9318966aef8","property-market.js?v=b9318966aef8","quadrant-projection.js?v=b9318966aef8","save-persistence.js?v=b9318966aef8","settings.js?v=b9318966aef8","sillage-projection.js?v=b9318966aef8","tab-art-cache.js?v=b9318966aef8","triarc-projection.js?v=b9318966aef8","vector-projection.js?v=b9318966aef8","verdant-projection.js?v=b9318966aef8","vesper-projection.js?v=b9318966aef8","watch-3d.js?v=b9318966aef8","vendor/lottie-light-canvas.js","assets/empire-crest-dark.webp","assets/empire-crest-light.webp","assets/notice-credit-card.webp","assets/offline-time-poster.webp","assets/offline-time-art.webp","assets/legacy-glass-cell.webp","assets/legacy-glass-caustics.webp","assets/legacy-glass-veins.webp","assets/legacy-point-seal-champagne.webp","assets/legacy-icon-crown.webp","assets/legacy-icon-business.webp","assets/legacy-icon-tap.webp","assets/legacy-icon-offline.webp","assets/settings-wallet-dark.webp","assets/settings-wallet-light.webp"];
++const release='b52734c569c9ec7d';
++const files=["index.html","empire-install.js?v=a5d4a6f5e225","manifest.webmanifest","empire-icon-192.png","empire-icon-512.png","empire-icon-maskable.png","style.css?v=dc537211ca42","legacy-neutral.css?v=440ac379c37b","legacy-skill-dock.css?v=143be5579840","legacy-floor.css?v=4d19db57ef4f","legacy-network.css?v=b634ee936152","legacy-rebirth-scene.css?v=080e98744949","profile-legacy-entry.css?v=a2994f109934","offline-receipt-polish.css?v=05d0315dd315","business-fit.css?v=4d6084ca4579","scrollbar-polish.css?v=565fc31ebdd0","telegram-layout.css?v=b7e4d887ce85","aether-projection.js?v=b9318966aef8","app.js?v=fe637075b3c3","art.js?v=b9318966aef8","business-mergers.js?v=b9318966aef8","cash-rewards.js?v=b9318966aef8","casimir-projection.js?v=b9318966aef8","collectible-catalog.js?v=b9318966aef8","collection-inspection.js?v=b9318966aef8","confetti.js?v=b9318966aef8","earn-limiter.js?v=b9318966aef8","economy.js?v=b9318966aef8","estate-relief.js?v=b9318966aef8","fulcrum-projection.js?v=b9318966aef8","helix-projection.js?v=b9318966aef8","legacy-camera.js?v=b9318966aef8","legacy-floor-glyphs.js?v=b9318966aef8","legacy-network-camera.js?v=b9318966aef8","legacy-network.js?v=b9318966aef8","legacy-radial.js?v=b9318966aef8","market-cycles.js?v=b9318966aef8","market-history.js?v=b9318966aef8","market-reference.js?v=b9318966aef8","meridian-clock.js?v=b9318966aef8","meridian-projection.js?v=b9318966aef8","metals-catalog.js?v=b9318966aef8","mistral-projection.js?v=b9318966aef8","modal-history.js?v=b9318966aef8","nadir-projection.js?v=b9318966aef8","offline-time-art.js?v=b9318966aef8","orbit-renderer.js?v=b9318966aef8","prism-projection.js?v=b9318966aef8","profile-allocation.js?v=b9318966aef8","profile-legacy-entry.js?v=b9318966aef8","property-market.js?v=b9318966aef8","quadrant-projection.js?v=b9318966aef8","save-persistence.js?v=b9318966aef8","settings.js?v=b9318966aef8","sillage-projection.js?v=b9318966aef8","tab-art-cache.js?v=b9318966aef8","triarc-projection.js?v=b9318966aef8","vector-projection.js?v=b9318966aef8","verdant-projection.js?v=b9318966aef8","vesper-projection.js?v=b9318966aef8","watch-3d.js?v=b9318966aef8","vendor/lottie-light-canvas.js","assets/empire-crest-dark.webp","assets/empire-crest-light.webp","assets/notice-credit-card.webp","assets/offline-time-poster.webp","assets/offline-time-art.webp","assets/legacy-glass-cell.webp","assets/legacy-glass-caustics.webp","assets/legacy-glass-veins.webp","assets/legacy-point-seal-champagne.webp","assets/legacy-icon-crown.webp","assets/legacy-icon-business.webp","assets/legacy-icon-tap.webp","assets/legacy-icon-offline.webp","assets/settings-wallet-dark.webp","assets/settings-wallet-light.webp","assets/combo-bezel-nickel.webp"];
+ const base=new URL(self.registration.scope);
+ const cachePrefix='empire-static:'+base.pathname+':';
+ const shell=cachePrefix+release;

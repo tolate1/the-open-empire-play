@@ -2,7 +2,10 @@ name: Publish The Open Empire
 on:
   push:
     branches: [main]
-    paths: [empire-build.zip]
+    paths:
+      - empire-build.zip
+      - '.github/workflows/main.yml'
+      - 'pages-overlays/**'
   workflow_dispatch:
 permissions: {}
 concurrency:
@@ -21,6 +24,14 @@ jobs:
         run: |
           unzip -q empire-build.zip -d public
           test -f public/index.html
+      - name: Apply reviewed tap-combo overlay to its exact base
+        run: |
+          if echo 'b1c780dc5c8e8cc268aa4fe5b844796782c9a30c9ead087eaa0685a2835f5359  empire-build.zip' | sha256sum --check --status; then
+            git apply --check --directory=public pages-overlays/tap-combo.patch
+            git apply --directory=public pages-overlays/tap-combo.patch
+            install -m 0644 pages-overlays/combo-bezel-nickel.webp public/assets/combo-bezel-nickel.webp
+            node --check public/app.js
+          fi
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public
