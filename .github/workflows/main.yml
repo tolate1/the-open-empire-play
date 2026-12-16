@@ -61,6 +61,13 @@ jobs:
           node --check public/salon.js
           node --check public/salon-state.js
           node --check public/empire-sw.js
+      - name: Apply reviewed roulette, Legacy controls and metal models
+        run: |
+          node pages-overlays/empire-overnight.cjs
+          node --check public/salon.js
+          node --check public/salon-state.js
+          node --check public/legacy-network-camera.js
+          node --check public/empire-sw.js
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public
