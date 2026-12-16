@@ -55,6 +55,12 @@ jobs:
           node pages-overlays/casino-chip-motion-build.cjs
           node --check public/salon.js
           node --check public/empire-sw.js
+      - name: Apply the reviewed linked roulette interface
+        run: |
+          node pages-overlays/casino-linked-release.cjs
+          node --check public/salon.js
+          node --check public/salon-state.js
+          node --check public/empire-sw.js
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public
