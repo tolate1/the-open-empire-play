@@ -50,6 +50,11 @@ jobs:
           node --check public/salon.js
           node --check public/salon-state.js
           node --check public/empire-sw.js
+      - name: Apply reviewed chip models and continuous stake animation
+        run: |
+          node pages-overlays/casino-chip-motion-build.cjs
+          node --check public/salon.js
+          node --check public/empire-sw.js
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public
