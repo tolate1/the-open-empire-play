@@ -68,6 +68,12 @@ jobs:
           node --check public/salon-state.js
           node --check public/legacy-network-camera.js
           node --check public/empire-sw.js
+      - name: Apply reviewed larger-stake animation and latest roulette controls
+        run: |
+          node pages-overlays/large-roulette.cjs
+          node --check public/salon.js
+          node --check public/salon-result-edge.js
+          node --check public/empire-sw.js
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public
@@ -83,3 +89,4 @@ jobs:
     steps:
       - uses: actions/deploy-pages@v4
         id: deployment
+
