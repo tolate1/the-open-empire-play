@@ -74,6 +74,24 @@ jobs:
           node --check public/salon.js
           node --check public/salon-result-edge.js
           node --check public/empire-sw.js
+      - name: Add the reviewed business earning goal and refresh the offline shell
+        run: |
+          # Apply only the wallet and purchase changes on the exact deployed release.
+          sha256sum --check <<'BASE'
+          283069932acd414eed545b694d6a5efa121e8e71a3e0a7524b2cc0a831de874c  public/app.js
+          4d6084ca4579ce4308322b1eb844353f1ac0807206b64ecff2da78349ae8e0a6  public/business-fit.css
+          74e71db232559b5fea5db046905166a2118d469450664812cdac4e3249caadfe  public/index.html
+          363afca9dce12ae36f44836ff93a571c78dc7fb76df74d8f1cae08fd38b7d3fe  public/empire-sw.js
+          BASE
+          git apply --check --directory=public pages-overlays/business-earning.patch
+          git apply --directory=public pages-overlays/business-earning.patch
+          js=$(sha256sum public/app.js | cut -c1-12)
+          css=$(sha256sum public/business-fit.css | cut -c1-12)
+          release=$(printf '9e2612ed40915b0a%s%s' "$js" "$css" | sha256sum | cut -c1-16)
+          sed -i -e "s/?v=6fb278ad309f/?v=$js/g" -e "s/business-fit[.]css?v=4d6084ca4579/business-fit.css?v=$css/g" -e "s/9e2612ed40915b0a/$release/g" public/index.html public/*.js
+          node --check public/app.js
+          node --check public/empire-sw.js
+          echo "Release $release, scripts $js, business styles $css"
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public

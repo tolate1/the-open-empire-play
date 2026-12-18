@@ -1,0 +1,230 @@
+--- a/app.js
++++ b/app.js
+@@ -790,7 +790,7 @@
+         '<section class="tap-economy wallet-pocket" aria-label="Ставка за нажатие"><div class="tap-stat"><strong>+' + money(tapPay(s)) + '</strong><span class="rate-unit">/ тап</span></div>' +
+         '<button class="upgrade rate-upgrade" type="button" data-do="upgrade" data-cost="' + tapPrice(s) + '" ' + (s.tap >= 50 || payGate ? 'disabled data-fixed="1"' : '') + ' title="' + (payGate ? 'Выручка бизнеса ' + money(payGate) : s.tap >= 50 ? 'Максимальный уровень' : 'До +' + money(tapPayAt(s.tap + 1) + prestigeTapBonus(s)) + ' за тап') + '"><span>' + (s.tap >= 50 ? 'Максимум' : payGate ? 'Закрыто' : 'Улучшить') + '</span><strong>' + (s.tap >= 50 ? '' : money(tapPrice(s))) + '</strong></button></section></div>' +
+         '<div class="work-zone"><button class="earn-field" data-do="earn" type="button" aria-label="Заработать +' + money(tapPay(s)) + '"><span class="earn-field-feedback" data-tap-feedback aria-hidden="true"></span><span class="earn-field-mark">' + icon('tap', 30) + '</span><span class="earn-field-caption">Заработать</span></button>' +
+-        surgeControl + '</div>' + salonInvite(s.salon, icon('chevron', 16)) + '</div>';
++        surgeControl + businessEarningGoal() + '</div>' + salonInvite(s.salon, icon('chevron', 16)) + '</div>';
+ }
+ function assetSection(title, detail, items, group, kind) {
+     return items.length ? sectionLabel(title, detail) + '<section aria-label="' + title + '" class="asset-list asset-list--grouped glass-panel" data-list="' + kind + '">' + itemList(items, group) + '</section>' : '';
+@@ -798,6 +798,32 @@
+ function businessPicture(item, lazy = false) {
+     return '<img src="' + atelierArt('business-' + item.id) + '" width="144" height="144" alt="" decoding="async"' + (lazy ? ' loading="lazy"' : '') + '>';
+ }
++// Only show a target when the player chose it on an unlocked purchase page.
++// The route survives reloads without reserving money or modifying a save.
++const earningRoute = '#home?business=';
++const earnForBusiness = (id) => earningRoute + id;
++function businessEarningGoal() {
++    if (!location.hash.startsWith(earningRoute))
++        return '';
++    const item = businesses.find(entry => earnForBusiness(entry.id) === location.hash);
++    if (!item || s.businesses[item.id] || businessRestrictions(s, item).length)
++        return '';
++    return '<a class="business-earning-goal" data-launch-price="' + item.cost + '" href="' + businessBuyRoute(item.id) + '">' +
++        businessPicture(item) + '<span class="earning-goal-info">' +
++        '<span class="earning-goal-price"><strong>' + item.name + '</strong><b>' + money(item.cost) + '</b></span>' +
++        '<progress aria-label="Накоплено на открытие" data-launch-funds value="0" max="' + item.cost + '"></progress>' +
++        '<span class="earning-goal-gap"><span data-launch-needed></span><span data-launch-taps></span></span>' +
++        '</span><span class="earning-goal-action"><span role="status" data-launch-ready></span>' + icon('chevron', 16) + '</span></a>';
++}
++function earningGoalTaps(need) {
++    if (!need)
++        return '';
++    const rate = tapPay(s), boost = prestigeSurgeRemaining(s);
++    // The doubled rate only applies to the remaining boosted taps.
++    const count = boost && need > boost * rate ? boost + Math.ceil((need - boost * rate) / (rate / 2)) : Math.ceil(need / rate);
++    const plural = tapPlural.select(count);
++    return format.format(count) + (plural === 'one' ? ' тап' : plural === 'few' ? ' тапа' : ' тапов');
++}
+ function firstEnterprise() {
+     const item = businessMarketItems(false).find(entry => !businessRestrictions(s, entry).length);
+     if (!item)
+@@ -816,14 +842,26 @@
+         return;
+     const price = Number(tile.dataset.launchPrice), need = Math.max(0, Math.ceil(price - s.cash));
+     const status = tile.querySelector('[data-launch-needed]'), bar = tile.querySelector('[data-launch-funds]');
+-    const str = need ? (need === price ? 'Собрано ' + money(0) : 'Ещё ' + money(need)) : 'Можно открыть';
++    let str = need ? 'Ещё ' + money(need) : 'Можно открыть';
++    const taps = tile.querySelector('[data-launch-taps]');
++    if (taps) {
++        const value = earningGoalTaps(need);
++        if (taps.textContent !== value)
++            taps.textContent = value;
++    }
++    else if (need === price)
++        str = 'Собрано ' + money(0);
+     if (status.textContent !== str)
+         status.textContent = str;
+     const funded = Math.max(0, Math.min(price, s.cash));
+     if (bar.value !== funded)
+         bar.value = funded;
+-    if (tile.hasAttribute('data-funded') !== (need === 0))
++    if (tile.hasAttribute('data-funded') !== (need === 0)) {
+         tile.toggleAttribute('data-funded', need === 0);
++        const ready = tile.querySelector('[data-launch-ready]');
++        if (ready)
++            ready.textContent = need ? '' : 'К покупке';
++    }
+ }
+ function businessScreen() {
+     const owned = businesses.filter(item => s.businesses[item.id]);
+@@ -873,6 +911,7 @@
+ const sellingBusinesses = () => location.hash === '#business/sell';
+ const businessBuyRoute = (id) => '#business/open/' + id;
+ let businessBuyReturn;
++let earningOrigin = '';
+ const purchaseBusinessItem = () => businesses.find(item => businessBuyRoute(item.id) === location.hash);
+ function businessBuyBack() {
+     if (history.state?.empireBusinessMarket === location.hash)
+@@ -953,7 +992,9 @@
+         (locked ? '<section class="enterprise-page-rules" aria-labelledby="market-requirements-title">' +
+             '<h2 id="market-requirements-title">' + businessMark('requirement') + 'Условия открытия</h2>' + requirements.map(marketRuleProgress).join('') + '</section>' : '') +
+         '<footer class="enterprise-page-footer">' +
+-        (!locked && !owned ? '<div class="enterprise-page-gap" data-market-short' + (missing ? '' : ' hidden') + '>Не хватает <strong data-market-gap>' + money(missing) + '</strong></div>' : '') +
++        (!locked && !owned ? '<div class="enterprise-page-gap" data-market-short' + (missing ? '' : ' hidden') + '>' +
++            '<span>Не хватает <strong data-market-gap>' + money(missing) + '</strong></span>' +
++            '<a class="enterprise-earn" href="' + earnForBusiness(item.id) + '">Заработать' + icon('chevron', 15) + '</a></div>' : '') +
+         (owned ? '<a class="action enterprise-page-action" href="#business/open" data-business-market-back><span>К покупкам</span></a>' :
+             '<button class="action enterprise-page-action' + (locked ? '' : ' funded-action') + '" type="button" ' +
+                 (locked ? 'disabled' : 'data-buy="businesses:' + item.id + '" data-cost="' + item.cost + '"' + (missing ? ' disabled' : '')) +
+@@ -3582,7 +3623,7 @@
+ function updateWallet() {
+     if (current === 'home')
+         refreshSalonInvite(screen, s.salon);
+-    if (current === 'business')
++    if (current === 'business' || (current === 'home' && location.hash.startsWith(earningRoute)))
+         updateEnterpriseIntro();
+     if (current === 'investment') {
+         const cash = screen.querySelector('[data-exchange-cash]');
+@@ -4135,6 +4176,8 @@
+     lastRoute = location.hash;
+     stopConfetti();
+     const returningPurchase = current === 'businessPurchase' && destination === '#business/open';
++    if (!destination.startsWith(earningRoute))
++        earningOrigin = '';
+     if (next === 'businessPurchase' && current === 'businessOpen' && previous === '#business/open' && businessBuyReturn?.id === purchaseBusinessItem()?.id) {
+         history.replaceState({ ...history.state, empireBusinessMarket: destination }, '');
+     }
+@@ -4150,7 +4193,8 @@
+     window.scrollTo({ top: 0, behavior: 'instant' });
+     render();
+     const samePropertyList = supportsMarketReturn(next, destination) && destination.startsWith('#investment/property/') && previous.split('?')[0] === destination.split('?')[0];
+-    screen.querySelector(samePropertyList ? '.estate-quote-directory .quote-sort summary' : 'h1')?.focus({ preventScroll: true });
++    const focusTarget = samePropertyList ? '.estate-quote-directory .quote-sort summary' : earningOrigin ? '.earn-field' : 'h1';
++    screen.querySelector(focusTarget)?.focus({ preventScroll: true });
+     if (returningPurchase) {
+         const anchor = businessBuyReturn;
+         const link = anchor ? screen.querySelector('[data-enterprise-open="' + anchor.id + '"]') : null;
+@@ -4423,8 +4467,17 @@
+ screen.addEventListener('click', e => {
+     if (!(e.target instanceof Element))
+         return;
+-    const marketLink = e.target.closest('a[data-enterprise-open],a[data-business-market-back]');
++    const marketLink = e.target.closest('a[data-enterprise-open],a[data-business-market-back],a.enterprise-earn,a.business-earning-goal');
+     if (marketLink && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
++        // Reuse the purchase entry on a round trip. After reload or a shared URL,
++        // use the real link because the previous history entry is unknown.
++        if (marketLink.matches('.enterprise-earn'))
++            earningOrigin = location.hash;
++        if (marketLink.matches('.business-earning-goal') && marketLink.hash === earningOrigin) {
++            e.preventDefault();
++            history.back();
++            return;
++        }
+         if (marketLink.hasAttribute('data-business-market-back')) {
+             e.preventDefault();
+             businessBuyBack();
+--- a/business-fit.css
++++ b/business-fit.css
+@@ -240,8 +240,76 @@
+ .enterprise-page-rules .market-requirement{font-size:12px;line-height:1.15}
+ .enterprise-page-rules .market-requirement progress{height:3px}
+ .enterprise-page-footer{display:grid;gap:6px;min-width:0}
+-.enterprise-page-gap{display:flex;justify-content:space-between;align-items:baseline;gap:7px;color:var(--secondary);font-size:12px}
+-.enterprise-page-gap strong{color:var(--text);font-variant-numeric:tabular-nums;text-align:right}
++.enterprise-page-gap{display:flex;justify-content:space-between;align-items:center;gap:7px;color:var(--secondary);font-size:13px}
++.enterprise-page-gap strong{color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
++.enterprise-earn,.business-earning-goal[data-funded] .earning-goal-action{
++  display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:44px;padding:8px 10px 8px 14px;
++  color:var(--action-ink);background:var(--action);border-radius:14px;font-size:14px;font-weight:650;text-decoration:none
++}
++.enterprise-earn:active{opacity:.8}
++
++/* This return link only exists during an earning trip from a business page. */
++.business-earning-goal{
++  grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;
++  min-width:0;padding:9px 13px 9px 8px;border:1px solid var(--home-seam);border-radius:18px;
++  background:radial-gradient(ellipse 35% 150% at 2% 50%,#c9965321,transparent),var(--home-surface);
++  color:var(--text);text-decoration:none;font-variant-numeric:tabular-nums;
++}
++.business-earning-goal img{width:55px;height:55px;object-fit:contain}
++.earning-goal-info{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0}
++.earning-goal-price,.earning-goal-gap{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:15px;line-height:1.18}
++.earning-goal-info strong{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
++.earning-goal-info b{white-space:nowrap;font-weight:650}
++.earning-goal-gap{font-size:12px;color:var(--secondary);flex-wrap:wrap;row-gap:2px}
++.earning-goal-action{display:inline-flex;align-items:center;white-space:nowrap}
++.earning-goal-info progress{width:100%;height:4px;appearance:none;border:0;border-radius:4px;overflow:hidden;background:var(--selected)}
++.earning-goal-info progress::-webkit-progress-bar{background:transparent}
++.earning-goal-info progress::-webkit-progress-value{background:var(--positive);border-radius:4px}
++.earning-goal-info progress::-moz-progress-bar{background:var(--positive);border-radius:4px}
++.business-earning-goal[data-funded]{
++  background:color-mix(in srgb,var(--positive) 10%,var(--home-surface));
++  border-color:color-mix(in srgb,var(--positive) 38%,var(--home-seam))
++}
++.business-earning-goal[data-funded] :is(progress,.earning-goal-gap){display:none}
++.business-earning-goal[data-funded] .earning-goal-price{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
++.business-earning-goal[data-funded] b{color:var(--positive)}
++.business-earning-goal:is(:active,:hover){border-color:var(--home-edge)}
++.earnings-layout .work-zone:has(.business-earning-goal){gap:8px;align-self:stretch;grid-template-rows:minmax(auto,1fr) auto}
++@media(min-height:441px){
++  /* Leave space for the masthead, the dock and the invitation. Only the
++     tap surface stretches. Short windows can still scroll naturally. */
++  .home-layout.earnings-layout:has(.business-earning-goal){
++    grid-template-rows:auto minmax(min-content,283px) auto;align-content:start;
++    height:calc(100dvh - 160px - env(safe-area-inset-top) - env(safe-area-inset-bottom));min-height:min-content
++  }
++  .earnings-layout .work-zone:has(.business-earning-goal) .earn-field{min-height:90px}
++  .work-zone:has(.business-earning-goal) .earn-field-mark{width:clamp(44px,7.5dvh,66px)}
++}
++@media(max-height:690px) or (max-width:359px){
++  .business-earning-goal{gap:7px;padding:7px 9px 7px 6px;border-radius:15px}
++  .business-earning-goal img{width:44px;height:44px}
++  .earning-goal-info{gap:4px}
++  .earning-goal-price{font-size:14px}
++  .earning-goal-gap{font-size:11px}
++}
++@media(max-height:440px) and (orientation:landscape){
++  .app .home-layout.earnings-layout .work-zone:has(.business-earning-goal) .earn-field{min-height:73px;gap:3px}
++  .business-earning-goal{padding-block:3px}
++  .business-earning-goal img{width:38px;height:38px}
++  .earning-goal-info{gap:2px}
++  .business-earning-goal[data-funded] .earning-goal-action{min-height:38px;padding:4px 6px 4px 9px;font-size:13px}
++}
++@media(max-height:650px) and (max-width:450px) and (orientation:portrait){
++  .home-layout.earnings-layout:has(.business-earning-goal){
++    height:calc(100dvh - 132px - env(safe-area-inset-top) - env(safe-area-inset-bottom))
++  }
++}
++@media(max-height:610px) and (orientation:portrait), (min-width:451px) and (min-height:441px) and (max-height:752px){
++  .earnings-layout .work-zone:has(.business-earning-goal) .earn-field{
++    display:flex;align-items:center;justify-content:center;gap:8px;min-height:58px
++  }
++  .work-zone:has(.business-earning-goal) .earn-field-mark{width:44px}
++}
+ .enterprise-page-action.action{width:100%;min-height:49px;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 13px;border-radius:13px;font-size:15px}
+ .enterprise-page-price{font-weight:710;min-width:0;text-align:right;overflow-wrap:anywhere;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+ .enterprise-page-action[data-business-market-back]{justify-content:center;text-decoration:none}
+@@ -279,3 +347,9 @@
+   .enterprise-page-rules{gap:5px;padding-top:5px}
+   .enterprise-page-title h1{font-size:30px}
+ }
++@media(max-height:460px) and (min-width:540px) and (max-width:649px){
++  .enterprise-page:has(.funded-action){
++    grid-template-columns:minmax(0,1fr) minmax(280px,1.1fr);grid-template-rows:auto;align-self:center
++  }
++  .enterprise-page:has(.funded-action) .enterprise-page-optic{width:min(88%,180px)}
++}
